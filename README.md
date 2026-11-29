@@ -1,5 +1,9 @@
 # ParseLab
 
+**Live demo:** [parse-labon-vercell-bbib.vercel.app](https://parse-labon-vercell-bbib.vercel.app/#/overview)
+
+**Built by:** Mujeeb Ur Rehman · Muhammad Yousif · Ahsanullah · Aizaz Mehdi
+
 ParseLab is an interactive compiler front-end laboratory. Its Python engine computes lexer results, Thompson NFAs and subset DFAs, grammar diagnostics, FIRST/FOLLOW sets, LL(1) and SLR tables, parser simulations, parse trees, and end-to-end traces. The React interface makes those results inspectable.
 
 ## What it does
@@ -16,6 +20,19 @@ ParseLab is an interactive compiler front-end laboratory. Its Python engine comp
 Every parse tree can be exported as **SVG, PNG or LaTeX** (`qtree`) for reports. The **Share** button copies a link that reopens the exact experiment (grammar, input, method), so it can be sent to classmates or a teacher on the same network.
 
 Keyboard: `Ctrl/⌘ + Enter` runs the bench, `←` / `→` step through a trace, `Space` plays or pauses.
+
+## Team and work distribution
+
+ParseLab was built by a team of four. Each member owned one part of the compiler front end from the algorithm to its screen in the interface.
+
+| Member | Area | Engine (`backend/app`) | Interface (`frontend/src/main.jsx`) | Tests (`backend/tests`) |
+|---|---|---|---|---|
+| **Mujeeb Ur Rehman** | Regex and automata, API, deployment | `core/regex_engine.py`, `main.py` | App shell, Overview, live pipeline, Automata studio | `test_regex.py` |
+| **Muhammad Yousif** | Grammar analysis and transformations | `core/grammar.py` | Grammar workbench, themes and styling | `test_grammar.py` |
+| **Ahsanullah** | Lexical analysis, LL(1) parsing, parse trees | `core/lexer.py`, `core/ll1.py`, `core/trees.py` | Lexical analysis, LL(1) parsing, tree diagrams and export | `test_lexer.py`, `test_ll1.py` |
+| **Aizaz Mehdi** | LR parsing, time machine, experiments | `core/slr.py`, `core/lr1.py`, `core/timemachine.py`, `examples.py` | LR parsing, parser-class strip, Time machine, Experiments | `test_slr.py`, `test_lr1.py` |
+
+**Shared by all four:** integration, cross-module tests (`test_improvements.py`), documentation and the presentation.
 
 ## Run locally
 
@@ -62,7 +79,7 @@ Every push to GitHub redeploys automatically. On the free plan the service sleep
 2. Go to [vercel.com](https://vercel.com) → **Add New… → Project** → import the repository → **Deploy**. Leave the settings as they are; `vercel.json` configures everything.
 3. Your app will be live at `https://<project-name>.vercel.app`.
 
-On Vercel the root `index.py` exposes the FastAPI app as one serverless function, which serves both `/api` and the built interface. `vercel.json` builds the frontend first (`cd frontend && npm run build`). Root `requirements.txt` and `.python-version` (3.12) set up Python. Every push redeploys automatically, and there is no 30–60 second wake-up like Render's free plan.
+On Vercel the root `index.py` exposes the FastAPI app as one serverless function, which serves both `/api` and the built interface. Vercel installs the Python packages from the root `requirements.txt` (Python 3.12, from `.python-version`), then the `buildCommand` in `vercel.json` installs and builds the frontend. Do not set a custom Install Command: it replaces the Python install and the app fails to start. Every push redeploys automatically, and there is no 30–60 second wake-up like Render's free plan.
 
 **Any Docker host** (Railway, Fly.io, Hugging Face Spaces, a VPS):
 
@@ -76,8 +93,7 @@ The server listens on the `PORT` environment variable when the host provides one
 ## Tests
 
 ```powershell
-pip install -r backend
-equirements-dev.txt
+pip install -r backend/requirements-dev.txt
 cd backend
 python -m pytest -q
 ```
