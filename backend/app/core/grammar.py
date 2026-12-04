@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import re
 from collections import deque
 from typing import Any, Iterable
@@ -154,6 +155,30 @@ def parse_grammar(text: str) -> dict[str, Any]:
             )
         else:
             seen[key] = p["line"]
+
+    # Symbols must be separated by spaces, so "Aa" is one terminal, not A followed
+    # by a. Flag terminals that start with a non-terminal's name, since that is
+    # almost always a missing space (and it hides left recursion such as A -> Aa).
+    flagged: set[str] = set()
+    for p in raw_productions:
+        for sym in p["rhs"]:
+            if sym in nt_set or sym in flagged:
+                continue
+            prefix = max((nt for nt in nonterminals if len(sym) > len(nt) and sym.startswith(nt)), key=len, default=None)
+            if prefix is None:
+                continue
+            flagged.add(sym)
+            rest = sym[len(prefix) :]
+            spaced = f"{prefix} {rest}"
+            warnings.append(
+                {
+                    "line": p["line"],
+                    "message": (
+                        f"'{sym}' is read as one terminal symbol. Separate symbols with spaces: "
+                        f"if you meant the non-terminal {prefix} followed by {rest}, write '{spaced}'."
+                    ),
+                }
+            )
 
     if errors:
         raise GrammarError(errors)
@@ -797,7 +822,7 @@ def _format_grammar(order: list[str], rules: dict[str, list[list[str]]]) -> str:
     return "\n".join(lines)
 
 
-def eliminate_left_recursion(text: str) -> dict[str, Any]:
+def eliminate_left_recursion(text: str, _allow_epsilon_removal: bool = True) -> dict[str, Any]:
     """Remove direct and indirect left recursion (Aho et al., Algorithm 4.19).
 
     Non-terminals are processed in order A1..An.  For each Ai we first
@@ -898,14 +923,127 @@ def eliminate_left_recursion(text: str) -> dict[str, Any]:
         )
 
     result_text = _format_grammar(final_order, rules)
+    analysis = analyze_grammar(result_text)
+
+    # Hidden left recursion (A -> B A a with B =>* ε) survives the classic
+    # algorithm, which assumes an ε-free grammar. In that case do what the
+    # textbook prescribes: remove ε-productions first, then run it again.
+    if _allow_epsilon_removal and _has_left_recursion(analysis):
+        eps = _remove_epsilon_productions(g, nullable)
+        if eps is not None:
+            eps_text, eps_step = eps
+            retry = eliminate_left_recursion(eps_text, _allow_epsilon_removal=False)
+            if retry.get("valid") and not _has_left_recursion(retry["analysis"]):
+                return {
+                    "valid": True,
+                    "text": retry["text"],
+                    "steps": [eps_step] + retry["steps"],
+                    "warnings": [w for w in retry["warnings"] if not w.startswith("The grammar has nullable")],
+                    "changed": True,
+                    "analysis": retry["analysis"],
+                }
+
+    if _allow_epsilon_removal and _has_left_recursion(analysis):
+        # Be explicit rather than silently leaving recursion behind.
+        warnings = [w for w in warnings if not w.startswith("The grammar has nullable")]
+        warnings.append(_unremovable_warning(g, nullable))
+
     return {
         "valid": True,
         "text": result_text,
         "steps": steps,
         "warnings": warnings,
         "changed": bool(steps),
-        "analysis": analyze_grammar(result_text),
+        "analysis": analysis,
     }
+
+
+def _unremovable_warning(g: dict[str, Any], nullable: dict[str, bool]) -> str:
+    """Explain why left recursion survived: a cycle, or a nullable chain."""
+    # A ⇒+ A is a cycle: A -> α B β where everything but B is nullable.
+    graph: dict[str, set[str]] = {nt: set() for nt in g["nonterminals"]}
+    for p in g["productions"]:
+        rhs = p["rhs"]
+        for i, sym in enumerate(rhs):
+            if sym in graph and all(nullable.get(o, False) for j, o in enumerate(rhs) if j != i):
+                graph[p["lhs"]].add(sym)
+    cycles = _find_cycles(graph)
+    if cycles:
+        ring = " → ".join(cycles[0] + [cycles[0][0]])
+        return (
+            f"This grammar is cyclic ({ring}), so a non-terminal can derive itself without consuming input. "
+            "Left-recursion elimination is defined only for cycle-free grammars, and a cyclic grammar is "
+            "ambiguous, so no LL(1) or LR parser exists for it. Remove the cycle first, then transform."
+        )
+    return (
+        "Left recursion remains: it runs through nullable non-terminals "
+        f"({', '.join(nt for nt in g['nonterminals'] if nullable.get(nt)) or 'none'}), and removing the "
+        "ε-productions reintroduces it through the new primed non-terminals. Check the diagnostics of the result."
+    )
+
+
+def _has_left_recursion(analysis: dict[str, Any]) -> bool:
+    return any(i.get("kind") == "left-recursion" for i in analysis.get("issues", []))
+
+
+def _remove_epsilon_productions(
+    g: dict[str, Any], nullable: dict[str, bool]
+) -> tuple[str, dict[str, Any]] | None:
+    """Return an equivalent ε-free grammar (plus S -> ε if the start symbol is nullable)."""
+    nullable_nts = [nt for nt in g["nonterminals"] if nullable.get(nt)]
+    if not nullable_nts:
+        return None
+    order = list(g["nonterminals"])
+    rules: dict[str, list[list[str]]] = {nt: [] for nt in order}
+    for p in g["productions"]:
+        rhs = p["rhs"]
+        slots = [i for i, sym in enumerate(rhs) if nullable.get(sym)]
+        if len(slots) > 10:  # 2^10 variants is plenty for a teaching tool
+            return None
+        for keep in itertools.product((True, False), repeat=len(slots)):
+            drop = {i for i, k in zip(slots, keep) if not k}
+            alt = [sym for i, sym in enumerate(rhs) if i not in drop]
+            if alt and alt != [p["lhs"]] and alt not in rules[p["lhs"]]:
+                rules[p["lhs"]].append(alt)
+
+    # Non-terminals that derived only ε now have no rules; drop every use of them
+    # (the copies without them were already generated above).
+    while True:
+        dead = {nt for nt in order if not rules[nt]}
+        if not dead:
+            break
+        order = [nt for nt in order if nt not in dead]
+        for nt in dead:
+            del rules[nt]
+        for nt in order:
+            rules[nt] = [alt for alt in rules[nt] if not dead.intersection(alt)]
+
+    start = g["start"]
+    final_start = start
+    if nullable.get(start):
+        if start not in rules:  # the start symbol derived only ε
+            return None
+        if any(start in alt for alts in rules.values() for alt in alts):
+            final_start = _fresh_name(start, set(order) | set(g["terminals"]))
+            order.insert(0, final_start)
+            rules[final_start] = [[start], []]
+        else:
+            rules[start].append([])
+    if final_start not in rules:
+        return None
+    text = _format_grammar(order, rules)
+    if order[0] != final_start:
+        text = f"%start {final_start}\n" + text
+    step = {
+        "kind": "epsilon",
+        "explanation": (
+            f"Hidden left recursion goes through the nullable symbol(s) {', '.join(nullable_nts)}, and the "
+            "classic algorithm needs a grammar without ε-productions. Remove them first: every production "
+            "that uses a nullable symbol gets copies with and without it, and the ε-alternatives are dropped."
+        ),
+        "after": text,
+    }
+    return text, step
 
 
 # ---------------------------------------------------------------------------

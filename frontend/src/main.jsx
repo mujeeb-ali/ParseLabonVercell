@@ -54,7 +54,10 @@ function App(){
   function resetPage(){setForm(f=>({...f,[page]:JSON.parse(JSON.stringify(defaults[page]))}));setPicked(null);setNonce(n=>n+1)}
   function openInTimeMachine(source){setForm(f=>({...f,timemachine:{...f.timemachine,source,grammar:HERO_GRAMMAR,rules:JSON.parse(JSON.stringify(HERO_RULES)),tokenMap:{...HERO_MAP},mode:'ll'}}));setPicked(null);setPage('timemachine');setMobile(false);setNonce(n=>n+1)}
   function applyGrammar(text){update('grammar',text);setNonce(n=>n+1)}
+  // Each run gets an id; a slower, older response must not overwrite a newer one.
+  const runIdRef=useRef(0);
   async function run(overrides){
+    const id=++runIdRef.current;
     const forPage=page; const f={...form[page],...overrides}; setBusy(true);setError('');setStep(0);
     try{let d;
       if(page==='lexer')d=await request('/lexer/analyze',f);
@@ -64,8 +67,9 @@ function App(){
       else if(page==='slr')d=await request('/lr/analyze',{...f,method:f.method||'slr'});
       else if(page==='timemachine')d=await request('/timemachine',f);
       if((forPage==='ll1'||forPage==='slr'||forPage==='grammar')&&d.valid){d.classes=await request('/grammar/classify',{grammar:f.grammar}).catch(()=>null)}
-      setData({...d,__page:forPage});
-    }catch(e){setError(e.message);setData(null)}finally{setBusy(false)}
+      if(id!==runIdRef.current)return;
+      setData({...d,__page:forPage,__grammar:f.grammar});
+    }catch(e){if(id!==runIdRef.current)return;setError(e.message);setData(null)}finally{if(id===runIdRef.current)setBusy(false)}
   }
   function navigate(id){setPage(id);setMobile(false);setPicked(null)}
   async function loadExample(ex){let target=ex.kind==='lexer'?'lexer':ex.kind==='regex'?'automata':ex.kind==='ll1'?'ll1':ex.kind==='slr'?'slr':ex.kind==='timemachine'?'timemachine':'grammar';setForm(f=>({...f,[target]:{...f[target],...(target==='slr'?{method:'slr'}:{}),...ex.payload}}));setPage(target);setPicked(null);setMobile(false);setNonce(n=>n+1);}
@@ -121,7 +125,7 @@ function Output({page,data,picked,setPicked,step,setStep,probe,grammarText,onApp
  if(page==='lexer')return <LexerOutput data={data} picked={picked} setPicked={setPicked}/>;
  if(page==='automata')return <AutomataOutput data={data} step={step} setStep={setStep} probe={probe}/>;
  if(page==='timemachine')return <TimeOutput data={data} step={step} setStep={setStep}/>;
- if(page==='grammar')return <GrammarOutput data={data} grammarText={grammarText} onApply={onApply}/>;
+ if(page==='grammar')return <GrammarOutput data={data} grammarText={data.__grammar??grammarText} onApply={onApply}/>;
  return <ParserOutput page={page} data={data} step={step} setStep={setStep} onApply={onApply} grammarText={grammarText}/>;
 }
 function describeError(d){const e=d.errors?.[0];if(e)return `${e.line?`LINE ${e.line}: `:''}${e.message}`;if(d.ruleErrors?.length)return d.ruleErrors[0].message;if(typeof d.error==='string')return d.error;if(d.error?.message)return `${d.error.message}${d.error.position!=null?` (position ${d.error.position})`:''}`;return 'Check the input.'}
@@ -234,7 +238,7 @@ function GrammarOutput({data,grammarText,onApply}){
   <div className="grammar-stats"><div><small>START SYMBOL</small><b>{g.start}</b></div><div><small>NULLABLE</small><b>{nullable.join(' · ')||'none'}</b></div><div><small>TERMINALS</small><b>{(g.terminals||[]).join(' · ')}</b></div></div>
   <div className="diagnostic-list">{issues.map((x,i)=><div key={i} className={`issue-${x.severity}`}><b>{x.affects?`BLOCKS ${x.affects.join(', ')}`:String(x.severity||'note').toUpperCase()}</b><span><strong>{x.title}.</strong> {x.detail}{x.symbols?.length>0&&<em> Involves: {x.symbols.join(', ')}.</em>}{x.opportunities&&<em> {x.opportunities.map(o=>o.detail).join(' ')}</em>}</span></div>)}{(data.warnings||[]).map((w,i)=><div key={'w'+i} className="issue-warning"><b>LINE {w.line}</b><span>{w.message}</span></div>)}</div>
   <div className="transform-bar"><span>TRANSFORM</span><button className={hasLR?'suggested':''} disabled={!!busyT} onClick={()=>transform('lr')}>{busyT==='lr'?'Working…':'Eliminate left recursion'}</button><button className={hasLF?'suggested':''} disabled={!!busyT} onClick={()=>transform('lf')}>{busyT==='lf'?'Working…':'Left factor'}</button></div>
-  {tx&&<div className="transform-result">{!tx.valid?<Errors data={tx}/>:!tx.changed?<p className="muted-line">No change needed. The grammar has no {tx.kind==='lr'?'left recursion this algorithm removes':'common prefixes'}.</p>:<><ol>{txSteps.map((s,i)=><li key={i}>{s.text}{s.after&&<pre>{s.after}</pre>}</li>)}</ol>{(tx.warnings||[]).map((w,i)=><p className="muted-line" key={i}>⚠ {w}</p>)}<div className="tx-final"><small>RESULTING GRAMMAR</small><pre>{tx.text}</pre><button className="button primary" onClick={()=>onApply(tx.text)}>Apply to editor</button></div></>}</div>}
+  {tx&&<div className="transform-result">{!tx.valid?<Errors data={tx}/>:!tx.changed?<>{(tx.warnings||[]).length>0?(tx.warnings||[]).map((w,i)=><p className="muted-line" key={i}>⚠ {w}</p>):<p className="muted-line">No change needed. The grammar has no {tx.kind==='lr'?'left recursion':'common prefixes'}.</p>}</>:<><ol>{txSteps.map((s,i)=><li key={i}>{s.text}{s.after&&<pre>{s.after}</pre>}</li>)}</ol>{(tx.warnings||[]).map((w,i)=><p className="muted-line" key={i}>⚠ {w}</p>)}<div className="tx-final"><small>RESULTING GRAMMAR</small><pre>{tx.text}</pre><button className="button primary" onClick={()=>onApply(tx.text)}>Apply to editor</button></div></>}</div>}
   <div className="derive-panel"><div className="derive-head"><span>DERIVE A SENTENCE</span><small>CHECKED WITH CANONICAL LR(1), THE MOST GENERAL PARSER HERE</small></div>
    <div className="input-line derive-input"><input value={sentence} onChange={e=>setSentence(e.target.value)} onKeyDown={e=>e.key==='Enter'&&derive()} placeholder="type a sentence, e.g. id + id * id" aria-label="Sentence to derive"/><button onClick={()=>derive()} aria-label="Derive"><Play size={14} fill="currentColor"/></button></div>
    {samples.length>0&&<div className="derive-samples"><small>GENERATED FROM THIS GRAMMAR</small>{samples.map(s=><button key={s} className={s===sentence?'on':''} onClick={()=>{setSentence(s);derive(s)}} title={s||'ε'}>{s||'ε'}</button>)}<button className="shuffle" onClick={more} title="Generate other random sentences"><Sparkles size={11}/> more</button></div>}

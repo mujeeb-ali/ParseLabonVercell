@@ -81,3 +81,48 @@ def test_tokenize_input_greedy_and_whitespace():
     assert tokenize_input(g, "id + id")["tokens"] == ["id", "+", "id"]
     bad = tokenize_input(g, "id @ id")
     assert bad["error"]
+
+
+def test_warns_when_symbols_are_not_separated():
+    g = parse_grammar("A -> Aa | Ab | c")
+    messages = [w["message"] for w in g["warnings"]]
+    assert len(messages) == 2
+    assert "'Aa' is read as one terminal symbol" in messages[0]
+    assert "write 'A a'" in messages[0]
+    assert parse_grammar("A -> A a | A b | c")["warnings"] == []
+
+
+def test_hidden_left_recursion_is_removed_via_epsilon_elimination():
+    from app.core.grammar import eliminate_left_recursion
+
+    for source in ("A -> B A a | c\nB -> b | ε", "S -> N S x | ε\nN -> n | ε", "E -> P Q E + id | id\nP -> p | ε\nQ -> q | ε"):
+        result = eliminate_left_recursion(source)
+        assert result["valid"] and result["changed"]
+        assert result["steps"][0]["kind"] == "epsilon"
+        assert not any(i["kind"] == "left-recursion" for i in result["analysis"]["issues"]), source
+        assert result["warnings"] == []
+
+
+def test_epsilon_grammars_without_hidden_recursion_are_untouched():
+    from app.core.grammar import eliminate_left_recursion
+
+    result = eliminate_left_recursion("E -> E + T | T\nT -> id | ( E ) | ε")
+    assert all(step["kind"] != "epsilon" for step in result["steps"])
+    assert "ε" in result["text"]
+
+
+def test_cyclic_grammar_explains_why_recursion_survives():
+    from app.core.grammar import eliminate_left_recursion
+
+    # S => B => C => S consumes no input, so the classic algorithm cannot apply.
+    result = eliminate_left_recursion("S -> B | B B B\nA -> c S | ε | c B\nB -> C S | ε\nC -> A S | a A")
+    assert result["valid"]
+    assert any(i["kind"] == "left-recursion" for i in result["analysis"]["issues"])
+    assert len(result["warnings"]) == 1
+    assert "cyclic" in result["warnings"][0]
+
+
+def test_clean_grammar_reports_no_transform_warnings():
+    from app.core.grammar import eliminate_left_recursion
+
+    assert eliminate_left_recursion("E -> E + T | T\nT -> T * F | F\nF -> ( E ) | id")["warnings"] == []
