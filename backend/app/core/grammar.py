@@ -625,6 +625,17 @@ def analyze_grammar(text: str) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
+def _format_productions(prods: list[tuple[str, list[str]]]) -> str:
+    """Render (lhs, rhs) pairs as grammar text, grouping alternatives by lhs."""
+    by_lhs: dict[str, list[list[str]]] = {}
+    for lhs, rhs in prods:
+        by_lhs.setdefault(lhs, []).append(rhs)
+    return "\n".join(
+        f"{lhs} -> " + " | ".join(" ".join(rhs) if rhs else EPS for rhs in alts)
+        for lhs, alts in by_lhs.items()
+    )
+
+
 def left_factor(text: str) -> dict[str, Any]:
     """Apply left factoring until no common prefixes remain."""
     try:
@@ -646,6 +657,7 @@ def left_factor(text: str) -> dict[str, Any]:
             by_lhs[lhs].append(rhs)
 
         changed = False
+        round_steps: list[dict[str, Any]] = []
         rebuilt: list[tuple[str, list[str]]] = []
         for lhs in order:
             alts = by_lhs[lhs]
@@ -677,41 +689,35 @@ def left_factor(text: str) -> dict[str, Any]:
                         rebuilt.append((lhs, alt))
                     continue
                 prefix = _common_prefix(group)
-                base = lhs + "\u2032"
-                new_nt = base
-                counter = 2
-                while new_nt in existing:
-                    new_nt = f"{base}{counter}"
-                    counter += 1
-                existing.add(new_nt)
+                new_nt = _fresh_name(lhs, existing)
+                tails = [alt[len(prefix) :] for alt in group]
                 rebuilt.append((lhs, prefix + [new_nt]))
-                for alt in group:
-                    rebuilt.append((new_nt, alt[len(prefix) :]))
-                transformations.append(
-                    {
-                        "lhs": lhs,
-                        "prefix": prefix,
-                        "newNonterminal": new_nt,
-                        "alternatives": len(group),
-                    }
-                )
+                for tail in tails:
+                    rebuilt.append((new_nt, tail))
+                prefix_text = " ".join(prefix)
+                originals = " | ".join(" ".join(alt) for alt in group)
+                tails_text = " | ".join(" ".join(t) if t else EPS for t in tails)
+                step = {
+                    "lhs": lhs,
+                    "prefix": prefix,
+                    "newNonterminal": new_nt,
+                    "alternatives": len(group),
+                    "explanation": (
+                        f"The {len(group)} alternatives {originals} of {lhs} share the prefix "
+                        f"{prefix_text}. Keep {prefix_text} {new_nt} on {lhs} and move the "
+                        f"remaining tails ({tails_text}) to the new non-terminal {new_nt}."
+                    ),
+                }
+                transformations.append(step)
+                round_steps.append(step)
         prods = rebuilt
         if not changed:
             break
+        snapshot = _format_productions(prods)
+        for step in round_steps:
+            step["after"] = snapshot
 
-    lines = []
-    by_lhs_final: dict[str, list[list[str]]] = {}
-    order_final: list[str] = []
-    for lhs, rhs in prods:
-        if lhs not in by_lhs_final:
-            by_lhs_final[lhs] = []
-            order_final.append(lhs)
-        by_lhs_final[lhs].append(rhs)
-    for lhs in order_final:
-        alts = [" ".join(rhs) if rhs else EPS for rhs in by_lhs_final[lhs]]
-        lines.append(f"{lhs} -> " + " | ".join(alts))
-
-    result_text = "\n".join(lines)
+    result_text = _format_productions(prods)
     return {
         "valid": True,
         "text": result_text,

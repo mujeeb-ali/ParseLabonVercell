@@ -226,7 +226,7 @@ function GrammarOutput({data,grammarText,onApply}){
  const nullable=Object.entries(data.nullable||{}).filter(([,v])=>v).map(([k])=>k);
  const hasLR=issues.some(i=>i.kind==='left-recursion'),hasLF=issues.some(i=>i.kind==='factoring');
  const hasErr=issues.some(i=>i.severity==='error'),hasWarn=issues.some(i=>i.severity==='warning')||(data.warnings||[]).length>0;
- const txSteps=tx?.valid?(tx.kind==='lr'?tx.steps.map(s=>({text:s.explanation,after:s.after})):tx.transformations.map(t=>({text:`Factor the common prefix "${t.prefix.join(' ')}" out of ${t.alternatives} alternatives of ${t.lhs} into the new non-terminal ${t.newNonterminal}.`}))):[];
+ const txSteps=tx?.valid?(tx.kind==='lr'?tx.steps.map(s=>({text:s.explanation,after:s.after})):tx.transformations.map(t=>({after:t.after,text:t.explanation||`Factor the common prefix "${t.prefix.join(' ')}" out of ${t.alternatives} alternatives of ${t.lhs} into the new non-terminal ${t.newNonterminal}.`}))):[];
  const sim=der?.simulation;
  return <div className="result-section"><OutputHeader label="GRAMMAR ANALYSIS" meta={`${g.productions?.length||0} PRODUCTIONS · ${g.nonterminals?.length||0} NONTERMINALS`} ok={hasErr?false:hasWarn?'warn':true}/>
   {data.classes?.valid&&<ClassStrip classes={data.classes} current={null}/>}

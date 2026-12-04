@@ -43,7 +43,11 @@ def test_left_factoring_transforms_grammar():
     assert result["valid"]
     assert result["changed"]
     assert len(result["transformations"]) == 1
-    assert "S′ -> ε | e S" in result["text"]
+    assert "S' -> ε | e S" in result["text"]
+    assert "′" not in result["text"]
+    step = result["transformations"][0]
+    assert "share the prefix i E t S" in step["explanation"]
+    assert step["after"] == result["text"]
     again = left_factor(result["text"])
     assert again["valid"]
     assert again["changed"] is False
