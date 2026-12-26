@@ -1,3 +1,5 @@
+<img src=".github/readme-banner.svg" width="100%" alt="ParseLab · Vercel, Docker, Render">
+
 # ParseLab · Deployment edition
 
 [Core project](https://github.com/mujeeb-ali/ParseLab) · [Vercel entry point](index.py) · [Dockerfile](Dockerfile) · [Render configuration](render.yaml)
@@ -7,6 +9,22 @@
 **Built by:** Mujeeb Ur Rehman · Muhammad Yousif · Ahsanullah · Aizaz Mehdi
 
 ParseLab is an interactive compiler front-end laboratory. Its Python engine computes lexer results, Thompson NFAs and subset DFAs, grammar diagnostics, FIRST/FOLLOW sets, LL(1) and SLR tables, parser simulations, parse trees, and end-to-end traces. The React interface makes those results inspectable.
+
+[![ParseLab live pipeline](.github/preview.svg)](https://parse-labon-vercell-bbib.vercel.app/#/overview)
+
+[Open the deployed compiler lab](https://parse-labon-vercell-bbib.vercel.app/#/overview)
+
+## How the Vercel edition works
+
+The frontend build produces the interface. The root Python entry point exposes the backend application, which serves the interface and API from the same deployment.
+
+```mermaid
+flowchart LR
+A[React build] --> B[FastAPI app]
+C[index.py] --> B
+B --> D[Interface]
+B --> E[API routes]
+```
 
 ## First experiment
 
